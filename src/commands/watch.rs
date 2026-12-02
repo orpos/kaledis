@@ -149,6 +149,19 @@ pub async fn watch(base_path: Option<PathBuf>) {
     #[cfg(target_os = "linux")]
     path.push("love2d.AppImage");
 
+    // The macOS download is an app bundle; spawn the executable inside it.
+    #[cfg(target_os = "macos")]
+    {
+        path.push("love.app/Contents/MacOS/love");
+        // Zip extraction drops the executable bit, so restore it.
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(&path) {
+            let mut perms = meta.permissions();
+            perms.set_mode(perms.mode() | 0o755);
+            let _ = std::fs::set_permissions(&path, perms);
+        }
+    }
+
     let sppawn = async || {
         #[cfg(target_os = "linux")]
         if let Ok(mut chd) = Command::new("chmod")

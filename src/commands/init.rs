@@ -83,13 +83,13 @@ pub fn init(path: Option<PathBuf>) {
     let conf = format!(
         r#""$schema" = "https://raw.githubusercontent.com/orpos/kaledis/refs/heads/main/static/kaledis.schema.json"
 
-# Used for macos and android apps
-game_id = "com.game.{}"
 project_name = "{}"
 love = "{}"
 {}{}{}{}
+# Required to build for macOS (`kaledis build -p macos`)
+[mac]
+id = "com.game.{}"
 "#,
-        &project_name,
         &project_name,
         &love,
         if type_of_modules == "manual" {
@@ -120,7 +120,8 @@ external = ["assets/external/**/*"]
 "#
         } else {
             ""
-        }
+        },
+        &project_name,
     );
 
     if !local.exists() {

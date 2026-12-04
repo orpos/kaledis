@@ -26,8 +26,17 @@ pub async fn build_macos(builder: &Builder, data: &[u8]) -> color_eyre::Result<(
         return Ok(());
     }
 
+    let signing = if cfg!(target_os = "macos") {
+        "macOS builds are ad-hoc signed, not notarized, so Gatekeeper will warn users who download them."
+    } else {
+        "macOS builds are unsigned when built on this platform. Build on macOS to get an ad-hoc signed app."
+    };
     println!(
-        "{}", "WARNING: only unsigned builds are available for now. i don't have an mac. If you want to publish it officially i recommend using https://github.com/love2d/love/actions/".yellow()
+        "{}",
+        format!(
+            "WARNING: {signing} If you want to publish it officially i recommend using https://github.com/love2d/love/actions/"
+        )
+        .yellow()
     );
 
     let dists = builder.paths.dist.join("Macos");

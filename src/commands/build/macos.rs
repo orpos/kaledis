@@ -38,26 +38,30 @@ pub async fn build_macos(builder: &Builder, data: &[u8]) -> color_eyre::Result<(
         let img = ImageReader::open(builder.paths.root.join(icon))?.decode()?;
         let mut family = IconFamily::new();
 
-        // ic04 → 16x16
-        let img16 = resize_to_icns(&img, 16);
-        family.add_icon_with_type(&img16, IconType::RGBA32_16x16)?;
+        // Every size an .iconset produces, up to 1024x1024 (512@2x)
+        for (size, icon_type) in [
+            (16, IconType::RGBA32_16x16),
+            (32, IconType::RGBA32_16x16_2x),
+            (32, IconType::RGBA32_32x32),
+            (64, IconType::RGBA32_32x32_2x),
+            (128, IconType::RGBA32_128x128),
+            (256, IconType::RGBA32_128x128_2x),
+            (256, IconType::RGBA32_256x256),
+            (512, IconType::RGBA32_256x256_2x),
+            (512, IconType::RGBA32_512x512),
+            (1024, IconType::RGBA32_512x512_2x),
+        ] {
+            family.add_icon_with_type(&resize_to_icns(&img, size), icon_type)?;
+        }
 
-        // ic11 → 32x32 (retina 16)
-        let img32 = resize_to_icns(&img, 32);
-        family.add_icon_with_type(&img32, IconType::RGBA32_16x16_2x)?;
-
-        // ic07 → 128x128
-        let img128 = resize_to_icns(&img, 128);
-        family.add_icon_with_type(&img128, IconType::RGBA32_128x128)?;
-
-        // ic13 → 256x256 (retina 128)
-        let img256 = resize_to_icns(&img, 256);
-        family.add_icon_with_type(&img256, IconType::RGBA32_128x128_2x)?;
-
+        // Replace LÖVE's own icon file, which Info.plist's CFBundleIconFile points at.
+        // (rewrite_app_files removes CFBundleIconName so the asset catalog
+        // icon in Assets.car doesn't take precedence.)
         let file = std::io::BufWriter::new(
-            std::fs::File::create(resources.join("OSXAppIcon2.icns")).unwrap(),
+            std::fs::File::create(resources.join("OS X AppIcon.icns"))
+                .context("Writing the app icon")?,
         );
-        family.write(file).unwrap();
+        family.write(file).context("Writing the app icon")?;
     }
 
     create_dir_all(&dists)
@@ -99,6 +103,26 @@ pub async fn build_macos(builder: &Builder, data: &[u8]) -> color_eyre::Result<(
     };
 
     create!(plist_path, data.as_bytes());
+
+    // Adding the .love file, icon and Info.plist changes invalidates LÖVE's
+    // signature. Re-sign ad-hoc so the bundle is valid again (still not notarized).
+    #[cfg(target_os = "macos")]
+    {
+        let app = dists.join("love.app");
+        match tokio::process::Command::new("codesign")
+            .args(["--force", "--deep", "--sign", "-"])
+            .arg(&app)
+            .output()
+            .await
+        {
+            Ok(out) if out.status.success() => {}
+            Ok(out) => warn!(
+                "Ad-hoc signing failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+            Err(e) => warn!("Could not run codesign: {e}"),
+        }
+    }
 
     Ok(())
 }
@@ -144,5 +168,13 @@ async fn rewrite_app_files(config: &KaledisConfig, file: &mut File) -> color_eyr
         .build()
         .context("Could not build regex")?;
     buffer = re.replace(buffer.as_str(), "").to_string();
+
+    if config.icon.is_some() {
+        // Otherwise macOS prefers LÖVE's icon from the Assets.car asset catalog
+        // over the .icns file we wrote.
+        let re = regex::Regex::new("\t<key>CFBundleIconName</key>\n\t<string>.*</string>\n")
+            .context("Could not create regex")?;
+        buffer = re.replace(buffer.as_str(), "").to_string();
+    }
     Ok(buffer)
 }

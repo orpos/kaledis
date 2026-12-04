@@ -25,6 +25,28 @@ where
     }
 }
 
+/// Turns a project name into the last segment of an app ID ("com.game.<segment>").
+/// Characters other than ASCII letters and digits become `separator`: macOS bundle
+/// IDs allow `-`, Android package names allow `_`. Android segments must also
+/// start with a letter, so names that don't get a "game" prefix.
+fn id_segment(project_name: &str, separator: char) -> String {
+    let segment: String = project_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c
+            } else {
+                separator
+            }
+        })
+        .collect();
+    if segment.starts_with(|c: char| c.is_ascii_alphabetic()) {
+        segment
+    } else {
+        format!("game{separator}{segment}")
+    }
+}
+
 pub fn init(path: Option<PathBuf>) {
     let local = relative(path);
 
@@ -89,6 +111,12 @@ love = "{}"
 # Required to build for macOS (`kaledis build -p macos`)
 [mac]
 id = "com.game.{}"
+
+# Required to build for Android (`kaledis build -p android`)
+[android]
+game_id = "com.game.{}"
+version_code = 1
+orientation = "Landscape" # or "Portrait"
 "#,
         &project_name,
         &love,
@@ -121,7 +149,8 @@ external = ["assets/external/**/*"]
         } else {
             ""
         },
-        &project_name,
+        id_segment(&project_name, '-'),
+        id_segment(&project_name, '_'),
     );
 
     if !local.exists() {
@@ -200,4 +229,20 @@ name = "Test"
         create!(file_absolute local.join(".vscode").join("settings.json"), include_bytes!("../../static/vscode_settings.json"));
     }
     create!(file ".gitignore", include_bytes!("../../static/.gitignore"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::id_segment;
+
+    #[test]
+    fn id_segment_is_valid_for_macos_and_android() {
+        assert_eq!(id_segment("my-game", '-'), "my-game");
+        assert_eq!(id_segment("my-game", '_'), "my_game");
+        assert_eq!(id_segment("Cool Game 2", '-'), "Cool-Game-2");
+        assert_eq!(id_segment("Cool Game 2", '_'), "Cool_Game_2");
+        assert_eq!(id_segment("2048", '-'), "game-2048");
+        assert_eq!(id_segment("2048", '_'), "game_2048");
+        assert_eq!(id_segment("", '_'), "game_");
+    }
 }

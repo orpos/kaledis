@@ -82,6 +82,17 @@ impl HomeManager {
     }
 
     pub fn get_java_path(&self) -> PathBuf {
+        // On macOS, ensure_java downloads the JDK (not the JRE), which extracts
+        // to jdk-11.0.30+7/ with the Apple bundle layout (Contents/Home/bin)
+        #[cfg(target_os = "macos")]
+        let mut path = self
+            .path
+            .join("java")
+            .join("jdk-11.0.30+7")
+            .join("Contents")
+            .join("Home")
+            .join("bin");
+        #[cfg(not(target_os = "macos"))]
         let mut path = self.path.join("java").join("jdk-11.0.30+7-jre").join("bin");
         #[cfg(windows)]
         path.push("java.exe");

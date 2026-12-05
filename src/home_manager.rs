@@ -199,7 +199,16 @@ impl HomeManager {
         let output_version = self.path.join(version).join(platform.as_ref());
 
         if output_version.exists() {
-            return;
+            if platform == Target::Macos && macos_cache_is_broken(&output_version) {
+                println!(
+                    "Cached LÖVE {} for macOS is damaged, downloading it again...",
+                    version
+                );
+                std::fs::remove_dir_all(&output_version)
+                    .expect("Failed to remove damaged LÖVE cache");
+            } else {
+                return;
+            }
         }
 
         if version.starts_with("12") {
@@ -409,23 +418,50 @@ async fn download_via_gh(
     Ok(())
 }
 
+/// Extracts a zip archive into `output`.
+///
+/// Uses `ZipArchive::extract`, which recreates symbolic links and Unix permissions
+/// and sanitizes entry paths. The macOS LÖVE zip relies on symlinks inside its
+/// `.framework` bundles (e.g. `Versions/Current -> A`); writing them as regular
+/// files breaks the bundle structure and its code signature.
 pub fn extract_zip(bytes: Cursor<tokio_util::bytes::Bytes>, output: PathBuf) {
-    let mut archive = ZipArchive::new(bytes).unwrap();
+    let mut archive = ZipArchive::new(bytes).expect("Failed to read zip archive");
+    archive
+        .extract(&output)
+        .expect("Failed to extract zip archive");
 
-    for i in 0..archive.len() {
-        let mut file = archive.by_index(i).unwrap();
-
-        let outpath = Path::new(&output).join(file.name());
-
-        if file.is_dir() {
-            std::fs::create_dir_all(&outpath).unwrap();
-        } else {
-            if let Some(parent) = outpath.parent() {
-                std::fs::create_dir_all(parent).unwrap();
+    // `extract` applies the archive's Unix modes as-is. Zips made on Windows (like
+    // the win64 LÖVE zip) store 0666/0777, which would leave the files writable by
+    // every user, so clear the group and other write bits.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for entry in walkdir::WalkDir::new(&output)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| !e.path_is_symlink())
+        {
+            let Ok(meta) = entry.metadata() else { continue };
+            let mode = meta.permissions().mode();
+            if mode & 0o022 != 0 {
+                let _ = std::fs::set_permissions(
+                    entry.path(),
+                    std::fs::Permissions::from_mode(mode & !0o022),
+                );
             }
-
-            let mut outfile = std::fs::File::create(&outpath).unwrap();
-            std::io::copy(&mut file, &mut outfile).unwrap();
         }
     }
+}
+
+/// Returns true if a cached macOS LÖVE install was extracted by an older kaledis
+/// version that wrote framework symlinks as plain files.
+fn macos_cache_is_broken(output_version: &Path) -> bool {
+    let Ok(frameworks) = std::fs::read_dir(output_version.join("love.app/Contents/Frameworks"))
+    else {
+        return false;
+    };
+    frameworks.filter_map(Result::ok).any(|fw| {
+        std::fs::symlink_metadata(fw.path().join("Versions/Current"))
+            .is_ok_and(|meta| meta.is_file())
+    })
 }

@@ -419,9 +419,19 @@ pub async fn build(path: Option<PathBuf>, run: Strategy, bundle: bool) -> color_
 }
 
 pub async fn recursive_copy(input: &PathBuf, output: &PathBuf) -> color_eyre::Result<()> {
-    for entry in WalkDir::new(&input).into_iter().filter_map(Result::ok) {
+    // On Unix, symlinks are recreated as symlinks (macOS .framework bundles depend on
+    // them). Elsewhere, follow them and copy what they point to.
+    let walker = WalkDir::new(&input).follow_links(!cfg!(unix));
+    for entry in walker.into_iter().filter_map(Result::ok) {
         let from = entry.path();
         let to = output.join(from.strip_prefix(&input)?);
+
+        #[cfg(unix)]
+        if entry.file_type().is_symlink() {
+            let target = std::fs::read_link(from)?;
+            tokio::fs::symlink(target, &to).await?;
+            continue;
+        }
 
         // create directories
         if entry.file_type().is_dir() {
